@@ -2,6 +2,7 @@ import torch
 
 from src.schedulers.my_scheduling_ddim import MyDDIMScheduler
 from omegaconf import OmegaConf
+from src.pipelines.my_pipeline_stable_diffusion import MyStableDiffusionPipeline
 from src.pipelines.my_pipeline_stable_diffusion_xl import MyStableDiffusionXLPipeline
 from src.model.guidance_scale_model import ScalarMLP
 
@@ -66,9 +67,17 @@ def load_pipeline(config, device=None, dtype=None):
 
     scheduler = load_scheduler(config)
 
-    model_type = config['diffusion'].get('model_type', 'sdxl').lower()
-    pipeline = MyStableDiffusionXLPipeline.from_pretrained(
-        config['diffusion']['model_id'], scheduler=scheduler, torch_dtype=dtype)
+    model_type = config['diffusion'].get('model_type', 'sdxl')
+    kwargs = {'variant': config['diffusion']['variant']} if 'variant' in config['diffusion'] else {}
+    if model_type == 'sdxl':
+        pipeline = MyStableDiffusionXLPipeline.from_pretrained(
+            config['diffusion']['model_id'], scheduler=scheduler, dtype=dtype, **kwargs)
+    elif model_type == 'sd15':
+        pipeline = MyStableDiffusionPipeline.from_pretrained(
+            config['diffusion']['model_id'], scheduler=scheduler, dtype=dtype, safety_checker=None,
+            requires_safety_checker=False, **kwargs)
+    else:
+        raise ValueError(f"Unknown diffusion.model_type: {model_type}")
 
     pipeline.to(device)
     

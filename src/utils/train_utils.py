@@ -79,6 +79,9 @@ def encode_prompt(
 ):
     device = pipeline.device
     dtype = pipeline.unet.dtype
+    if not hasattr(pipeline, '_get_add_time_ids'):  # SD 1.x
+        prompt_embeds, negative_prompt_embeds = pipeline.encode_prompt(list(prompt), device, 1, True)
+        return torch.cat([negative_prompt_embeds, prompt_embeds]).to(device=device, dtype=dtype), None
 
     (
         prompt_embeds,
