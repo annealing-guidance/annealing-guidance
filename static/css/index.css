@@ -195,3 +195,27 @@ body {
   margin-top: 0 !important; /* remove top margin between images and prompt */
   margin-bottom: 1rem;      /* optional: control spacing to next image row */
 }
+img {
+  max-width: 100%;
+  height: auto;
+}
+
+.teaser-image {
+  display: block;
+  margin: 0 auto 30px;
+}
+
+@media screen and (max-width: 768px) {
+  .publication-title.is-1 {
+    font-size: 2rem;
+  }
+  .content.has-text-justified {
+    text-align: left !important;
+  }
+  .section {
+    padding: 2rem 1rem;
+  }
+  .carousel .subtitle {
+    padding: 0 2.5rem;
+  }
+}
