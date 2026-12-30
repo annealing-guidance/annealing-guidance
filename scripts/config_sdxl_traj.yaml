@@ -1,0 +1,43 @@
+seed: 42
+low_memory: false
+diffusion:
+  model_type: sdxl
+  model_id: stabilityai/stable-diffusion-xl-base-1.0
+  num_timesteps: 50
+  vanilla_cfg: 1
+  scheduler_kwargs:
+    beta_start: 0.00085
+    beta_end: 0.012
+    beta_schedule: scaled_linear
+    clip_sample: false
+    set_alpha_to_one: true
+    pred_sample_direction_with_null: false
+
+guidance_scale_model:
+  type: scalar_mlp
+  hidden_size: 64
+  output_size: 1
+  n_layers: 2
+  activation: silu
+  delta_feature: log_rms_m
+  output_activation: exp
+  lambda_embed_dim: 4
+  delta_embed_dim: 4
+  t_embed_dim: 4
+  t_embed_normalization: 1000
+  w_scale: 1
+  w_bias: 3
+
+training:
+  objective: traj
+  max_steps: 800 # trajectories
+  batch_size: 1
+  accumulation_steps: 1
+  save_interval: 50
+  out_dir: ./output_sdxl_traj
+  captions: data/captions.txt # one caption per line
+  pilot_trajectories: 64 # conditional trajectories for m
+  grad_clip: 1.0
+  optimizer_kwargs:
+    weight_decay: 0.0
+    lr: 0.001

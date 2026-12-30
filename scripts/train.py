@@ -1,9 +1,12 @@
 import math
+import random
+import sys
 import torch
 import datetime
 import tqdm
 import src.utils.model_utils as model_utils
 import src.utils.train_utils as train_utils
+from src.utils.traj import conditional_delta_sq, traj_loss
 
 
 def train(config, pipeline, model, optimizer, dataloader):
@@ -34,18 +37,54 @@ def train(config, pipeline, model, optimizer, dataloader):
                 optimizer.step()
                 optimizer.zero_grad()
 
-            if global_step > 0 and global_step % config['training']['save_interval'] == 0:
+            global_step += 1
+            if global_step % config['training']['save_interval'] == 0 or global_step == max_steps:
                 print(f"Saving model at step {global_step}...")
                 train_utils.save_model(config, model, global_step, datetime_timestamp)
 
-
-            global_step += 1
-            if global_step > max_steps:
+            if global_step == max_steps:
                 train_end = True
                 break
 
         if train_end:
             break
+
+
+def train_traj(config, pipeline, model, optimizer):
+    train_config = config['training']
+    max_steps, batch_size = train_config['max_steps'], train_config['batch_size']
+    accumulation_steps = max(train_config.get('accumulation_steps', 1), 1)
+    num_updates = max_steps // accumulation_steps
+    lr_scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda u: 0.5 * (1 + math.cos(math.pi * u / num_updates)))
+    if pipeline.scheduler.config.pred_sample_direction_with_null:
+        raise ValueError("training.objective traj samples with plain CFG (pred_sample_direction_with_null: false)")
+
+    with open(train_config['captions']) as f:
+        captions = [line.strip() for line in f if line.strip()]
+    caption_rng = random.Random(config['seed'])
+    sample_prompts = lambda n: [caption_rng.choice(captions) for _ in range(n)]
+
+    n = train_config['pilot_trajectories']
+    m = torch.stack([conditional_delta_sq(pipeline, sample_prompts(min(batch_size, n - k))) for k in range(0, n, batch_size)]).mean(0)
+    if model.delta_feature == 'log_rms_m':
+        model.delta_rms_ref.copy_(m[:-1].sqrt())
+
+    datetime_timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    progress = tqdm.trange(max_steps)
+    for step in progress:
+        model.train()
+        loss, metrics = traj_loss(pipeline, model, sample_prompts(batch_size), torch.rand(batch_size), m)
+        (loss / accumulation_steps).backward()
+        progress.set_postfix(metrics)
+
+        if (step + 1) % accumulation_steps == 0:
+            torch.nn.utils.clip_grad_norm_(model.parameters(), train_config['grad_clip'])
+            optimizer.step()
+            optimizer.zero_grad()
+            lr_scheduler.step()
+
+        if (step + 1) % train_config['save_interval'] == 0 or step + 1 == max_steps:
+            train_utils.save_model(config, model, step + 1, datetime_timestamp)
 
 
 def forward_pass(
@@ -95,7 +134,7 @@ def forward_pass(
     guidance_scale_pred = model(timestep, l, noise_pred_uncond, noise_pred_text)
     
     # Apply classifier free guidance
-    noise_pred = noise_pred_uncond + guidance_scale_pred * (noise_pred_text - noise_pred_uncond)
+    noise_pred = noise_pred_uncond + guidance_scale_pred.view(-1, 1, 1, 1) * (noise_pred_text - noise_pred_uncond)
     
     # Renoise to next latent
     # z_t -> z_{t+1}
@@ -104,49 +143,37 @@ def forward_pass(
 
 
     # Calculate delta_t_minus_one
-    # Reverse scheduler_timesteps for ascending order in search
-    scheduler_timesteps = pipeline.scheduler.timesteps.clone().to(device=timestep.device)
-    scheduler_timesteps_reversed = scheduler_timesteps.flip(0)
+    timestep_prev = timestep - pipeline.scheduler.config.num_train_timesteps // pipeline.scheduler.num_inference_steps
+    noise_pred_prev = train_utils.denoise_single_step(
+        pipeline,
+        pred_latents_prev,
+        prompt_embeds,
+        timestep_prev,
+        added_cond_kwargs,
+    )[0]
+    noise_pred_uncond_prev, noise_pred_text_prev = noise_pred_prev.chunk(2, dim=0)
+    delta_t_minus_one = noise_pred_uncond_prev - noise_pred_text_prev
 
-    # Find indices in the reversed array
-    timestep_indices = torch.searchsorted(scheduler_timesteps_reversed, timestep, right=True) - 1
-    valid_indices = (timestep_indices - 1) >= 0
-    if valid_indices.any():
-        timestep_indices = timestep_indices[valid_indices]
-        timestep_prev = scheduler_timesteps_reversed[timestep_indices - 1]
-        pred_latents_prev = pred_latents_prev[valid_indices]
-        prompt = [p for p, valid in zip(prompts, valid_indices.cpu().numpy()) if valid]
-        # Filter other necessary tensors like prompt_embeds or added_cond_kwargs if they have a batch dimension
-
-        with torch.no_grad():
-            prompt_embeds, added_cond_kwargs = train_utils.encode_prompt(pipeline, prompt)
-            
-        noise_pred_prev = train_utils.denoise_single_step(
-            pipeline,
-            pred_latents_prev,
-            prompt_embeds,  # Assuming prompt_embeds has a batch dimension
-            timestep_prev,
-            {k: v[valid_indices] if isinstance(v, torch.Tensor) and v.shape[0] == valid_indices.shape[0] else v
-            for k, v in added_cond_kwargs.items()},
-        )[0]
-
-        noise_pred_uncond_prev, noise_pred_text_prev = noise_pred_prev.chunk(2, dim=0)
-        delta_t_minus_one = noise_pred_uncond_prev - noise_pred_text_prev
-        
     # calc loss
     loss = train_utils.calc_loss(noise_pred, noise_gt, delta_t_minus_one, l)
 
     return loss
 
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-config_path = 'scripts/config.yaml'
-config, pipeline, guidance_scale_network = model_utils.load_models(
-    config_path=config_path,
-    device=device,
-)
 
-optimizer = torch.optim.AdamW(guidance_scale_network.parameters(), **config['training']['optimizer_kwargs'])
-dataloader = train_utils.get_data_loader(config)
+if __name__ == '__main__':
+    config_path = sys.argv[1] if len(sys.argv) > 1 else 'scripts/config.yaml'
+    config, pipeline, guidance_scale_network = model_utils.load_models(
+        config_path=config_path,
+        device=model_utils.default_device(),
+    )
 
-
-train(config, pipeline, guidance_scale_network, optimizer, dataloader)
+    optimizer = torch.optim.AdamW(guidance_scale_network.parameters(), **config['training']['optimizer_kwargs'])
+    objective = config['training'].get('objective', 'one_step')
+    if objective == 'traj':
+        torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = True
+        train_traj(config, pipeline, guidance_scale_network, optimizer)
+    elif objective == 'one_step':
+        dataloader = train_utils.get_data_loader(config)
+        train(config, pipeline, guidance_scale_network, optimizer, dataloader)
+    else:
+        raise ValueError(f"Unknown training.objective: {objective}")

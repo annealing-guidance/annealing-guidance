@@ -2,17 +2,25 @@ import torch
 
 from src.schedulers.my_scheduling_ddim import MyDDIMScheduler
 from omegaconf import OmegaConf
+from src.pipelines.my_pipeline_stable_diffusion import MyStableDiffusionPipeline
 from src.pipelines.my_pipeline_stable_diffusion_xl import MyStableDiffusionXLPipeline
 from src.model.guidance_scale_model import ScalarMLP
 
+def default_device():
+    if torch.cuda.is_available():
+        return torch.device('cuda')
+    if torch.backends.mps.is_available():
+        return torch.device('mps')
+    return torch.device('cpu')
+
 def load_guidance_scale_model(config, scheduler, state_dict=None, device=None, dtype=None):
-    device = torch.device('cuda') if device is None else device
+    device = default_device() if device is None else device
     model = ScalarMLP(
         scheduler = scheduler,
         **config['guidance_scale_model'],
     )
     if state_dict is not None:
-        model.load_state_dict(state_dict['guidance_scale_model'], strict=False)
+        model.load_state_dict(state_dict['guidance_scale_model'], strict=True)
 
     model.to(device, dtype=dtype)
     model.device = device
@@ -27,7 +35,7 @@ def load_models(checkpoint_path=None, config_path=None, device=None):
     state_dict, config = load_config(checkpoint_path=checkpoint_path, config_path=config_path)
     dtype = get_dtype(config)
     pipeline = load_pipeline(config, device=device, dtype=dtype)
-    guidance_scale_network = load_guidance_scale_model(config, pipeline.scheduler, state_dict=state_dict, dtype=dtype)
+    guidance_scale_network = load_guidance_scale_model(config, pipeline.scheduler, state_dict=state_dict, device=device, dtype=dtype)
     return config, pipeline, guidance_scale_network
 
 def get_dtype(config):
@@ -40,7 +48,7 @@ def load_config(config_path=None, checkpoint_path=None):
         config = OmegaConf.load(config_path)
         config = OmegaConf.to_container(config, resolve=True)
     else:
-        state_dict = torch.load(checkpoint_path, weights_only=True)
+        state_dict = torch.load(checkpoint_path, weights_only=True, map_location='cpu')
         config = state_dict['config']
 
     return state_dict, config
@@ -54,14 +62,22 @@ def load_scheduler(config):
     return scheduler
 def load_pipeline(config, device=None, dtype=None):
     
-    device = torch.device('cuda') if device is None else device
+    device = default_device() if device is None else device
     dtype = torch.float16 if dtype is None else dtype
 
     scheduler = load_scheduler(config)
 
-    model_type = config['diffusion'].get('model_type', 'sdxl').lower()
-    pipeline = MyStableDiffusionXLPipeline.from_pretrained(
-        config['diffusion']['model_id'], scheduler=scheduler, torch_dtype=dtype)
+    model_type = config['diffusion'].get('model_type', 'sdxl')
+    kwargs = {'variant': config['diffusion']['variant']} if 'variant' in config['diffusion'] else {}
+    if model_type == 'sdxl':
+        pipeline = MyStableDiffusionXLPipeline.from_pretrained(
+            config['diffusion']['model_id'], scheduler=scheduler, dtype=dtype, **kwargs)
+    elif model_type == 'sd15':
+        pipeline = MyStableDiffusionPipeline.from_pretrained(
+            config['diffusion']['model_id'], scheduler=scheduler, dtype=dtype, safety_checker=None,
+            requires_safety_checker=False, **kwargs)
+    else:
+        raise ValueError(f"Unknown diffusion.model_type: {model_type}")
 
     pipeline.to(device)
     

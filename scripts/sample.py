@@ -2,7 +2,7 @@ import os
 import torch
 import src.utils.model_utils as model_utils
 
-device = 'cuda' if torch.cuda.is_available() else 'cpu'
+device = model_utils.default_device()
 # =====================
 #      CFG SECTION
 # =====================
@@ -37,11 +37,15 @@ out_dir = 'samples'
 os.makedirs(out_dir, exist_ok=True)
 
 
+num_steps = config['diffusion']['num_timesteps']
+renoise_with_null = config['diffusion']['scheduler_kwargs']['pred_sample_direction_with_null']
+
 # CFG (Vanilla)
 # Disable null-direction renoising
-pipeline.scheduler.config.pred_sample_direction_with_null = False
+pipeline.scheduler.register_to_config(pred_sample_direction_with_null=False)
 img_base = pipeline(
     prompt=prompt,
+    num_inference_steps=num_steps,
     guidance_scale=cfg_scale,
     generator=torch.Generator(pipeline.unet.device).manual_seed(seed)
 ).images[0]
@@ -50,9 +54,11 @@ img_base.save(f'{out_dir}/vanilla.jpg')
 # Ours
 # pred_sample_direction_with_null=True means we re-noise the latent
 # using the unconditional prediction in each step. (See Alg.4 in README.md)
-pipeline.scheduler.config.pred_sample_direction_with_null = True
+# Models trained with training.objective: traj sample with plain CFG (false).
+pipeline.scheduler.register_to_config(pred_sample_direction_with_null=renoise_with_null)
 img_ours = pipeline(
     prompt=prompt,
+    num_inference_steps=num_steps,
     guidance_scale_model=guidance_scale_network,
     guidance_lambda=guidance_lambda,
     generator=torch.Generator(pipeline.unet.device).manual_seed(seed)
