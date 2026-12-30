@@ -28,6 +28,13 @@ conda env create -f environment.yml
 conda activate annealing-guidance
 ```
 
+Alternatively, with [uv](https://docs.astral.sh/uv/) (torch 2.16, diffusers 0.43):
+
+```sh
+uv sync --extra train
+source .venv/bin/activate
+```
+
 ---
 
 ## Inference
@@ -60,6 +67,17 @@ Start training with:
 python scripts/train.py
 ```
 The full training configuration is defined in: `scripts/config.yaml`.
+
+### Training with whole trajectories
+
+`training.objective: traj` trains on sampled trajectories (no images), from a file with one caption per line:
+
+```sh
+mkdir -p data && python scripts/coco_captions.py captions_train2017.json > data/captions.txt
+python scripts/train.py scripts/config_sd15_traj.yaml   # or scripts/config_sdxl_traj.yaml
+```
+
+Set `model_path` in `scripts/sample.py` to the saved checkpoint to sample.
 
 
 ---
