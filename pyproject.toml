@@ -1,0 +1,24 @@
+[project]
+name = "annealing-guidance"
+version = "1.5.0"
+description = "Navigating with Annealing Guidance Scale in Diffusion Space (SIGGRAPH Asia 2025)"
+requires-python = ">=3.11"
+dependencies = [
+    "torch>=2.16",
+    "torchvision>=0.29",
+    "pillow",
+    "tqdm",
+    "numpy",
+]
+
+[project.optional-dependencies]
+train = ["diffusers==0.43.0", "transformers==5.27.1", "accelerate>=1.16.0", "safetensors", "omegaconf==2.3.0"]
+dev = ["pytest"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q -p no:cacheprovider"
