@@ -53,6 +53,12 @@ class MyStableDiffusionXLPipeline(StableDiffusionXLPipeline):
 
         add_time_ids = torch.tensor([add_time_ids], dtype=dtype)
         return add_time_ids
+
+    @property
+    def do_classifier_free_guidance(self):
+        # CFG++ renoises with the unconditional prediction, so it needs it at any guidance scale
+        renoise_with_null = self.scheduler.config.pred_sample_direction_with_null
+        return (self._guidance_scale > 1 or renoise_with_null) and self.unet.config.time_cond_proj_dim is None
     
     @torch.no_grad()
     @replace_example_docstring(EXAMPLE_DOC_STRING)
@@ -451,7 +457,7 @@ class MyStableDiffusionXLPipeline(StableDiffusionXLPipeline):
                     noise_pred_uncond, noise_pred_text = noise_pred.chunk(2)
                     if guidance_scale_model is not None:
                         # CFG with predicted guidance scale
-                        guidance_scale_pred = guidance_scale_model(t, guidance_lambda, noise_pred_uncond, noise_pred_text)
+                        guidance_scale_pred = guidance_scale_model(t, guidance_lambda, noise_pred_uncond, noise_pred_text).view(-1, 1, 1, 1)
                         noise_pred = noise_pred_uncond + guidance_scale_pred * (noise_pred_text - noise_pred_uncond)
                     else:
                         # vanilla CFG

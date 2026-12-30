@@ -25,8 +25,9 @@ def get_data_loader(config):
         dataset,
         batch_size=batch_size,
         shuffle=True,
-        generator=torch.manual_seed(config['seed']),
-        pin_memory=True
+        generator=torch.Generator().manual_seed(config['seed']),
+        pin_memory=True,
+        drop_last=True,
     )
 
     return dataloader
@@ -85,7 +86,7 @@ def encode_prompt(
         pooled_prompt_embeds,
         negative_pooled_prompt_embeds,
     ) = pipeline.encode_prompt(
-        prompt=prompt,
+        prompt=list(prompt),
         device=device,
         num_images_per_prompt=1)
 

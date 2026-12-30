@@ -1,26 +1,9 @@
 import os
-import re
 from torch.utils.data import Dataset
 from torchvision import transforms
 from PIL import Image
 from tqdm import tqdm
 from glob import glob
-
-
-def trim_to_77_tokens(text):
-    sentences = re.split(r'(?<=[.!?]) +', text)
-    result = []
-    word_count = 0
-
-    for sentence in sentences:
-        sentence_word_count = len(sentence.split())
-        if word_count + sentence_word_count <= 77 / 1.4:
-            result.append(sentence)
-            word_count += sentence_word_count
-        else:
-            break
-
-    return ' '.join(result)
 
 
 class LaionDataset(Dataset):
@@ -56,6 +39,5 @@ class LaionDataset(Dataset):
 
         image = Image.open(image_path).convert("RGB")
         image = self.transform(image)
-        caption = trim_to_77_tokens(caption)
 
         return caption, image
