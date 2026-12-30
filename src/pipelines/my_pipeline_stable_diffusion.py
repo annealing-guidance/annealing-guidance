@@ -62,6 +62,8 @@ class MyStableDiffusionPipeline(StableDiffusionPipeline):
             prompt_embeds = torch.cat([negative_prompt_embeds, prompt_embeds])
 
         timesteps, _ = retrieve_timesteps(self.scheduler, num_inference_steps, device)
+        if guidance_scale_model is not None:
+            guidance_scale_model.check_num_steps(len(timesteps))
         latents = self.prepare_latents(batch_size, self.unet.config.in_channels, height, width, prompt_embeds.dtype,
                                        device, generator, latents)
         extra_step_kwargs = self.prepare_extra_step_kwargs(generator, eta)
@@ -76,7 +78,8 @@ class MyStableDiffusionPipeline(StableDiffusionPipeline):
                 if guidance_scale_model is None:
                     w = self.guidance_scale
                 else:
-                    w = guidance_scale_model(t, guidance_lambda, noise_pred_uncond, noise_pred_text).view(-1, 1, 1, 1)
+                    w = guidance_scale_model(t, guidance_lambda, noise_pred_uncond, noise_pred_text,
+                                             step_index=i).view(-1, 1, 1, 1)
                 if apg is None:
                     noise_pred = noise_pred_uncond + w * (noise_pred_text - noise_pred_uncond)
                 else:
